@@ -150,7 +150,7 @@ def rerank_results(
     results: list[models.ScoredPoint],
     query_text: str,
     top_rerank_k: int = 8,
-    score_threshold: float = -1.6,
+    score_threshold: float = -4.5,
 ) -> list[models.ScoredPoint]:
     """
     Reranks the top results from the RRF search using a cross-encoder model for better relevance.

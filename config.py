@@ -5,7 +5,7 @@ from fastembed.rerank.cross_encoder import TextCrossEncoder
 import streamlit as st
 
 ENCODER_NAME = "litillabs/litil-embed-0.6b"
-RERANKER_NAME = "jinaai/jina-reranker-v2-base-multilingual"
+RERANKER_NAME = "BAAI/bge-reranker-base"
 
 
 # Determine the device for model inference (GPU, MPS, or CPU)

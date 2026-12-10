@@ -7,23 +7,23 @@ An end-to-end, multilingual Retrieval-Augmented Generation (RAG) system for quer
 ## Key Features
 
 - **Multilingual Query Rewriting (*Amtsdeutsch*):** Accepts questions in any language, resolves conversational follow-ups, translates intent into formal German legal terminology, and generates 3 diverse search queries without hallucinating statutory section numbers (`§` / `Art.`).
-- **Session History Context:** Allows users to continue their conversation with previous queries and results, which were gotten during the current session.
+- **Session History Context:** Allows users to continue their conversation with previous queries and results retrieved during the current session.
 - **True Hybrid Retrieval in Qdrant:** Combines dense semantic embeddings (`litillabs/litil-embed-0.6b`, 1024d) with server-side sparse lexical search (`Qdrant/bm25` with IDF weighting) fused via **Reciprocal Rank Fusion (RRF)**.
-- **Two-Stage Cross-Encoder Reranking:** Reranks top RRF candidates using `jinaai/jina-reranker-v2-base-multilingual` with a relevance score threshold to filter out noise before LLM synthesis.
+- **Two-Stage Cross-Encoder Reranking & Context Expansion:** Reranks top RRF candidates using `BAAI/bge-reranker-base` with a relevance score threshold and expands adjacent statutory sections (`order ± 1`) to capture neighboring legal provisions before LLM synthesis.
+- **CPU Memory Optimization (`torchao` INT8 Quantization):** Automatically detects `cuda`, `mps`, or `cpu` execution, using `bfloat16` on GPU/MPS and applying `torchao` INT8 dynamic activation/weight quantization on CPU deployments (such as Streamlit Community Cloud) to reduce RAM usage.
 - **Structure-Aware Legal Chunking:** Splits statutes along legal boundaries (`§`, `Artikel`, `Art.`, numbered clauses) using token-aware chunking (`512` tokens, `64` overlap) and prepends hierarchical statutory headers (`book_code`, `kurzue`, `section`, `title`) to every chunk.
 - **High-Throughput Resumable Ingestion:** Uses a producer-consumer pipeline (`queue.Queue` + background upload workers), deterministic `uuid5` point IDs, and `doknr` deduplication to index the Hugging Face `openlegaldata/laws-germany` dataset.
 - **Grounded Streaming Responses & Citations:** Streams responses in the user's original language while preserving exact German legal citations (e.g., `§ 355 Abs. 2 BGB`) and exposing retrieved excerpts and rerank scores in the UI.
-
 
 ## Tech Stack
 
 - **Vector Database:** [Qdrant](https://qdrant.tech/) (Cloud or local Docker)
 - **UI:** Streamlit
-- **Dense Embeddings:** `litillabs/litil-embed-0.6b` (`sentence-transformers`)
+- **Dense Embeddings:** `litillabs/litil-embed-0.6b` (`sentence-transformers` + `torchao` INT8 quantization on CPU)
 - **Sparse Embeddings:** `Qdrant/bm25` via `fastembed`
-- **Reranker:** `jinaai/jina-reranker-v2-base-multilingual` (`fastembed`)
+- **Reranker:** `BAAI/bge-reranker-base` (`fastembed`)
 - **Chunking:** `RecursiveCharacterTextSplitter` (`langchain_text_splitters`)
-- **Query Rewriting:** `pydantic`
+- **Query Rewriting & Validation:** `pydantic`
 - **LLM Inference:** Groq API (`openai/gpt-oss-20b` for structured query rewriting, `openai/gpt-oss-120b` for grounded synthesis)
 - **Dataset:** [`openlegaldata/laws-germany`](https://huggingface.co/datasets/openlegaldata/laws-germany)
 
@@ -49,9 +49,10 @@ User Question (Any Language) + Chat History
                    │
                    ▼
 ┌──────────────────────────────────────────┐
-│  Cross-Encoder Reranker                  │
-│  • jinaai/jina-reranker-v2-multilingual  │
+│  Cross-Encoder Reranker & Expansion      │
+│  • BAAI/bge-reranker-base                │
 │  • Filters by relevance score threshold  │
+│  • Expands adjacent sections (order ± 1) │
 └──────────────────┬───────────────────────┘
                    │
                    ▼
@@ -71,7 +72,7 @@ User Question (Any Language) + Chat History
 ├── data.py          # Multi-threaded dataset ingestion pipeline from Hugging Face to Qdrant
 ├── chunking.py      # Token-aware legal text splitter with contextual statutory headers
 ├── collection.py    # Qdrant collection initialization (dense + sparse IDF configuration)
-├── config.py        # Embedding model & cross-encoder reranker initialization (CUDA/MPS/CPU)
+├── config.py        # Cached embedding & reranker loaders (CUDA/MPS bfloat16 + CPU INT8 quantization)
 └── README.md        # Project documentation
 ```
 
@@ -87,7 +88,7 @@ cd qdrant_german_legal_rag
 ### 2. Install Dependencies
 
 ```bash
-pip install streamlit qdrant-client sentence-transformers fastembed transformers langchain-text-splitters datasets groq pydantic python-dotenv huggingface-hub torch
+pip install streamlit qdrant-client sentence-transformers fastembed transformers langchain-text-splitters datasets groq pydantic python-dotenv huggingface-hub torch torchao
 ```
 
 ### 3. Configure Environment Variables
@@ -116,13 +117,13 @@ python data.py
 streamlit run app.py
 ```
 
-## Usage In the web UI:
+## Usage in the Web UI
 
 1. **Ask a Question:** Type your legal question in any language (e.g., English, German, or Russian). Follow-up questions are automatically resolved using conversation history.
 2. **Stream the Answer:** Watch the assistant generate a structured, grounded response in your language with exact German statutory citations (e.g., `§ 573 BGB`).
-3. **Inspect the Sources:** Expand **Sources & Search Details** below the answer to review the translated German search queries, retrieved legal excerpts, and cross-encoder relevance scores.
+3. **Inspect the Sources:** Expand **📚 Sources & Search Details** below the answer to review the translated German search queries, retrieved legal excerpts, and cross-encoder relevance scores.
 
-## 💡 Example Queries
+## Example Queries
 
 - **English:** *"Can a landlord terminate a residential lease early because a family member wants to move in?"*
 - **German:** *"Welche Fristen gelten für den Widerruf eines Online-Kaufs?"*
