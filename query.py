@@ -3,13 +3,17 @@ from pydantic import BaseModel, Field
 
 from dotenv import load_dotenv
 import os
+import requests
 
 from collection import COLLECTION_NAME, get_qdrant_client
-from config import get_dense_model, get_reranker
+from config import get_dense_model
 from qdrant_client import models
 
 load_dotenv()
 groq_client = Groq(api_key=os.getenv("GROQ_API_KEY"))
+
+JINA_RERANK_URL = "https://api.jina.ai/v1/rerank"
+JINA_RERANK_MODEL = "jina-reranker-v3.5"
 
 
 class RewrittenLegalQueries(BaseModel):
@@ -150,39 +154,49 @@ def rerank_results(
     results: list[models.ScoredPoint],
     query_text: str,
     top_rerank_k: int = 8,
-    score_threshold: float = -4.5,
+    score_threshold: float = 0.12,
 ) -> list[models.ScoredPoint]:
     """
-    Reranks the top results from the RRF search using a cross-encoder model for better relevance.
+    Reranks candidate chunks via Jina Rerank API (zero local RAM overhead)
+    and filters out results below score_threshold (0.0 to 1.0 scale).
     """
     if not results:
         return []
 
-    results = [
+    # Filter out repealed or empty sections before sending to API
+    clean_results = [
         r
         for r in results
         if "(weggefallen)" not in (r.payload.get("text") or "")
-        and len((r.payload.get("text") or "").strip()) > 50
+        and len((r.payload.get("text") or "").strip()) > 60
     ]
+    if not clean_results:
+        return []
 
-    scores = list(
-        get_reranker().rerank(
-            query=query_text,
-            documents=[result.payload["text"] for result in results],
-        )
-    )
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {os.getenv('JINA_API_KEY')}",
+    }
+    payload = {
+        "model": JINA_RERANK_MODEL,
+        "query": query_text,
+        "top_n": top_rerank_k,
+        "documents": [r.payload["text"] for r in clean_results],
+        "return_documents": False,
+    }
 
-    # Pair each ScoredPoint with its new reranker score, sort all of them, then slice top_k
-    scored_results = sorted(
-        zip(results, scores),
-        key=lambda x: x[1],
-        reverse=True,
-    )[:top_rerank_k]
+    response = requests.post(JINA_RERANK_URL, headers=headers, json=payload, timeout=15)
+    response.raise_for_status()
+
+    # API returns results already sorted by relevance_score descending
+    api_results = response.json().get("results", [])
 
     reranked_points = []
-    for point, score in scored_results:
+    for item in api_results:
+        score = float(item["relevance_score"])
         if score >= score_threshold:
-            point.score = float(score)
+            point = clean_results[item["index"]]
+            point.score = score
             reranked_points.append(point)
 
     return reranked_points
@@ -329,6 +343,9 @@ def stream_answer_from_llm(
         "5. NEVER stretch or reinterpret a statute to cover an action that is not explicitly written in the excerpt "
         "(e.g., do not apply § 315b StGB to fleeing an accident scene if § 142 StGB is missing from the context). "
         "If the specific provision for part of the user's question is missing from <context>, explicitly state that it was not found in the retrieved excerpts."
+        "6. German Criminal Law Rule: Under § 15 StGB, negligent (accidental / fahrlässig) property damage "
+        "is NOT a criminal offence under § 303 StGB unless intent (Vorsatz) is present; accidental damage "
+        "only triggers civil liability (BGB)."
     )
     user_prompt = (
         f"User Question ({target_lang}): {query_text}\n\n"

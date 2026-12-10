@@ -9,7 +9,7 @@ An end-to-end, multilingual Retrieval-Augmented Generation (RAG) system for quer
 - **Multilingual Query Rewriting (*Amtsdeutsch*):** Accepts questions in any language, resolves conversational follow-ups, translates intent into formal German legal terminology, and generates 3 diverse search queries without hallucinating statutory section numbers (`§` / `Art.`).
 - **Session History Context:** Allows users to continue their conversation with previous queries and results retrieved during the current session.
 - **True Hybrid Retrieval in Qdrant:** Combines dense semantic embeddings (`litillabs/litil-embed-0.6b`, 1024d) with server-side sparse lexical search (`Qdrant/bm25` with IDF weighting) fused via **Reciprocal Rank Fusion (RRF)**.
-- **Two-Stage Cross-Encoder Reranking & Context Expansion:** Reranks top RRF candidates using `BAAI/bge-reranker-base` with a relevance score threshold and expands adjacent statutory sections (`order ± 1`) to capture neighboring legal provisions before LLM synthesis.
+- **Two-Stage Cross-Encoder Reranking & Context Expansion:** Reranks top RRF candidates using `jina-reranker-v3.5` with a relevance score threshold and expands adjacent statutory sections (`order ± 1`) to capture neighboring legal provisions before LLM synthesis.
 - **CPU Memory Optimization (`torchao` INT8 Quantization):** Automatically detects `cuda`, `mps`, or `cpu` execution, using `bfloat16` on GPU/MPS and applying `torchao` INT8 dynamic activation/weight quantization on CPU deployments (such as Streamlit Community Cloud) to reduce RAM usage.
 - **Structure-Aware Legal Chunking:** Splits statutes along legal boundaries (`§`, `Artikel`, `Art.`, numbered clauses) using token-aware chunking (`512` tokens, `64` overlap) and prepends hierarchical statutory headers (`book_code`, `kurzue`, `section`, `title`) to every chunk.
 - **High-Throughput Resumable Ingestion:** Uses a producer-consumer pipeline (`queue.Queue` + background upload workers), deterministic `uuid5` point IDs, and `doknr` deduplication to index the Hugging Face `openlegaldata/laws-germany` dataset.
@@ -21,7 +21,7 @@ An end-to-end, multilingual Retrieval-Augmented Generation (RAG) system for quer
 - **UI:** Streamlit
 - **Dense Embeddings:** `litillabs/litil-embed-0.6b` (`sentence-transformers` + `torchao` INT8 quantization on CPU)
 - **Sparse Embeddings:** `Qdrant/bm25` via `fastembed`
-- **Reranker:** `BAAI/bge-reranker-base` (`fastembed`)
+- **Reranker:** `jina-reranker-v3.5` (`api of jina`)
 - **Chunking:** `RecursiveCharacterTextSplitter` (`langchain_text_splitters`)
 - **Query Rewriting & Validation:** `pydantic`
 - **LLM Inference:** Groq API (`openai/gpt-oss-20b` for structured query rewriting, `openai/gpt-oss-120b` for grounded synthesis)
@@ -50,7 +50,7 @@ User Question (Any Language) + Chat History
                    ▼
 ┌──────────────────────────────────────────┐
 │  Cross-Encoder Reranker & Expansion      │
-│  • BAAI/bge-reranker-base                │
+│  • jina-reranker-v3.5                    │
 │  • Filters by relevance score threshold  │
 │  • Expands adjacent sections (order ± 1) │
 └──────────────────┬───────────────────────┘
